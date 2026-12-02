@@ -1,6 +1,6 @@
 {
   "name": "pathview",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Turns each path a reply names into a link, and lists the paths after the reply with a folding preview of each and buttons that open them in your editor",
   "author": { "name": "Simon Sorkin", "url": "https://github.com/Capacap" },
   "repository": "https://github.com/Capacap/claude-code-plugins",

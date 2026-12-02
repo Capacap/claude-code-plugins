@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { drawsPictures, opening, screenOf, terminalIn } from '../hooks/openers'
 import type { Facts, Settings } from '../hooks/openers'
-import { cleaned, endingIn, fencedParts, fit, linked, mentions, pathOf, pathsIn, prose, window } from '../hooks/register'
+import { cellFrom, cleaned, endingIn, fencedParts, fit, linked, mentions, pathOf, pathsIn, prose, window } from '../hooks/register'
 
 // A machine with kitty, as the mod's own probe of PATH is answered: the
 // programs among those it asks about that this machine has.
@@ -83,10 +83,38 @@ test('preview text loses control characters, tabs become spaces, long lines are 
   expect(cleaned('PK\0\x03')).toBe(undefined)
 })
 
-test('a box keeps the proportions, is capped, and never enlarges a small picture', () => {
-  expect(fit(3840, 2176, 200)).toEqual({ columns: 71, rows: 20 })
-  expect(fit(3840, 960, 60)).toEqual({ columns: 60, rows: 8 })
-  expect(fit(32, 32, 100)).toEqual({ columns: 3, rows: 2 })
+test('a box keeps the proportions, takes the width and a share of the window, and never enlarges a small picture', () => {
+  // A desktop screenshot in a window of 150 columns and 56 rows of 8 by 24
+  // pixel cells: its whole width fits, at close to its own size.
+  expect(fit(1280, 800, 150, 56, { width: 8, height: 24 })).toEqual({ columns: 150, rows: 31 })
+  // A phone screenshot fits the share of the rows, 36 of 56, at its own
+  // size and never wider, and a taller one is held by the share.
+  expect(fit(390, 844, 150, 56, { width: 8, height: 24 })).toEqual({ columns: 48, rows: 35 })
+  expect(fit(780, 1688, 150, 56, { width: 8, height: 24 })).toEqual({ columns: 49, rows: 35 })
+  // Three pictures of one list divide the share, down to 20 rows each.
+  expect(fit(1280, 800, 150, 56, { width: 8, height: 24 }, 3)).toEqual({ columns: 96, rows: 20 })
+  expect(fit(1280, 800, 150, 120, { width: 8, height: 24 }, 3)).toEqual({ columns: 124, rows: 26 })
+  expect(fit(3840, 2176, 150, 56, { width: 8, height: 24 })).toEqual({ columns: 150, rows: 28 })
+  // A small window still gives a picture 20 rows, and an unknown one too.
+  expect(fit(3840, 2176, 200, 24)).toEqual({ columns: 70, rows: 20 })
+  expect(fit(3840, 2176, 200, 0)).toEqual({ columns: 70, rows: 20 })
+  expect(fit(3840, 960, 60, 40)).toEqual({ columns: 60, rows: 8 })
+  expect(fit(32, 32, 100, 40)).toEqual({ columns: 3, rows: 2 })
+  // No box is larger than the element takes.
+  expect(fit(9000, 300, 400, 40)).toEqual({ columns: 255, rows: 4 })
+  expect(fit(100, 100000, 100, 500)).toEqual({ columns: 1, rows: 255 })
+})
+
+test('a cell is read from what the measuring script printed, or not at all', () => {
+  expect(cellFrom('8.0 24.0\n')).toEqual({ width: 8, height: 24 })
+  expect(cellFrom('9.5 19.25')).toEqual({ width: 9.5, height: 19.25 })
+  expect(cellFrom('')).toBe(undefined)
+  expect(cellFrom(undefined)).toBe(undefined)
+  expect(cellFrom('0.0 24.0')).toBe(undefined)
+  expect(cellFrom('8.0')).toBe(undefined)
+  expect(cellFrom('200 200')).toEqual({ width: 200, height: 200 })
+  expect(cellFrom('8 201')).toBe(undefined)
+  expect(cellFrom('Traceback (most recent call last):')).toBe(undefined)
 })
 
 // What `od -An -tx1 -N24` prints for a PNG of this size.
@@ -317,6 +345,16 @@ test('a reply is shown with links in its text, and a folding list of its paths i
   expect((await long.findAll({ type: 'Text' })).map(one => one.text).at(-1)).toBe('  +4 more')
   await long.unmount()
 
+  // A list that starts folded still shows its pictures, three at most, and
+  // unfolds to every entry.
+  const shots = await mount('Shots: s1.png s2.png s3.png s4.png, from src/a.py and src/b.py.', 'terminal', 'block-4')
+  expect(labels(await shots.findAll({ type: 'Button' })).filter(one => one !== 'open' && one !== 'terminal')).toEqual(['▶ 6 files', '▼ s1.png', '▼ s2.png', '▼ s3.png'])
+  expect(await shots.findAll({ type: 'Image' })).toHaveLength(3)
+  expect((await shots.findAll({ type: 'Text' })).map(one => one.text).filter(one => one.includes('more'))).toEqual([])
+  await shots.press({ key: 'fold-all' })
+  expect(labels(await shots.findAll({ type: 'Button' })).filter(one => one !== 'open' && one !== 'terminal')).toHaveLength(7)
+  await shots.unmount()
+
   // A folder unfolds to its listing, folders first.
   const folder = await mount('Look in /srv/www/sub.', 'terminal', 'block-4')
   expect(labels(await folder.findAll({ type: 'Button' }))).toEqual(['▶ /srv/www/sub/', 'open'])
@@ -511,6 +549,10 @@ test('open takes a page and a PDF to the system, and to the editor where a line 
   await plain.press({ key: 'fold-1' })
   expect(await plain.findAll({ type: 'Image' })).toEqual([])
   expect((await plain.findAll({ type: 'Text' })).map(one => one.text)).toContain('this terminal draws no pictures')
+  // There a list that starts folded shows no picture rows under its header.
+  const folded = await listOf($, 'Shots: s1.png s2.png s3.png, from src/a.md and src/b.md.', 'terminal', 'plain-2')
+  expect(labels(await folded.findAll({ type: 'Button' }))).toEqual(['▶ 5 files'])
+  await folded.unmount()
   expect(ran.some(one => one.startsWith('od ') || one.startsWith('magick'))).toBe(false)
   await plain.unmount()
 })
@@ -719,7 +761,7 @@ test('what a hook beneath shows is kept and linked, and a session that draws now
   on('session.messages', () => ({ value: [] }))
   on('session.surfaces', () => ({ value: surfaces }))
   on('fs.stat', () => ({ value: { kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false } }))
-  // A hook beneath, as termaid is: it holds a batch back, or shows its own lines.
+  // A hook beneath, such as a plugin that redraws a code block: it holds a batch back, or shows its own lines.
   on('classic.MessageDisplay', (_: unknown, e: { delta: string }) => (e.delta === 'held' ? { displayContent: '' } : { displayContent: `DRAWN ${e.delta}`, stopReason: 'kept' }))
 
   const raise = (delta: string) =>
@@ -757,4 +799,71 @@ test('the list holds the paths of the text as stored, and a fence left open is f
   expect(await shownOf($, 'cat src/a.py', { message_id: 'first' })).toBe('cat src/a.py')
   for (let i = 0; i < 2000; i++) await shownOf($, '```', { message_id: `open-${i}` })
   expect(await shownOf($, 'See src/a.py.', { message_id: 'first' })).toBe('See [src/a.py](file:///w/src/a.py).')
+})
+
+test('a picture is drawn in the box of the measured cell, which is measured again only after a minute and never holds a drawing up twice', async ($, on) => {
+  let now = Date.now() + 3600000
+  let printed = '8.0 24.0\n'
+  const measured = () => ran.filter(one => one === 'python3').length
+  const ran: string[] = []
+  on('clock.now', () => ({ value: now }))
+  on('env.get', (_, e) => ({ value: KITTY_ENV[e.name] }))
+  on('session.cwd', () => ({ value: '/w' }))
+  on('session.messages', () => ({ value: [] }))
+  on('fs.exists', () => ({ value: false }))
+  on('fs.stat', () => ({ value: { kind: 'file' as const, size: 1, mtimeMs: 3, isLink: false } }))
+  on('process.run', (_, e) => {
+    ran.push(e.argv[0] ?? '')
+    const stdout = onPath(e.argv, LINUX) ?? (e.argv[0] === 'od' ? header(1280, 800) : e.argv[0] === 'python3' ? printed : '')
+
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>message</Text>
+  })
+  placing(on)
+  const boxOf = async (uuid: string, text = 'See shot.png.') => {
+    const list = await listOf($, text, 'terminal', uuid)
+    const boxes = (await list.findAll({ type: 'Image' })).map(one => one.props as { columns: number; rows: number }).map(one => [one.columns, one.rows])
+    await list.unmount()
+
+    return boxes
+  }
+
+  // The first drawing after the minute starts a measurement; the next one
+  // has its cell. The list's room is 96 columns of a window of 40 rows.
+  await boxOf('cell-1')
+  expect(measured()).toBe(1)
+  const { columns, rows } = fit(1280, 800, 96, 40, { width: 8, height: 24 })
+  expect([columns, rows]).toEqual([96, 20])
+  expect(await boxOf('cell-2')).toEqual([[96, 20]])
+  expect(measured()).toBe(1)
+
+  // Within the minute nothing is measured; after it a drawing takes the
+  // cell it has and the one after it the new cell.
+  now += 59000
+  printed = '10.0 20.0\n'
+  await boxOf('cell-3')
+  expect(measured()).toBe(1)
+  now += 2000
+  expect(await boxOf('cell-4')).toEqual([[96, 20]])
+  expect(measured()).toBe(2)
+  expect(await boxOf('cell-5')).toEqual([[83, 26]])
+
+  // Two pictures of one list divide the share of the rows.
+  expect(await boxOf('cell-6', 'See shot.png and other.png.')).toEqual([
+    [64, 20],
+    [64, 20],
+  ])
+  // A script that prints nothing leaves the cell last measured.
+  now += 61000
+  printed = '8.0 24.0\n'
+  await boxOf('cell-7')
+  now += 61000
+  printed = ''
+  expect(await boxOf('cell-8')).toEqual([[96, 20]])
+  expect(measured()).toBe(4)
+  expect(await boxOf('cell-9')).toEqual([[96, 20]])
 })

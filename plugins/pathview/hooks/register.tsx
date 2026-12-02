@@ -20,15 +20,21 @@ const PREVIEW_LINES = 10
 const LINES_BEFORE = 4
 const LINE_CHARS = 400
 const LISTED = 10
-// A picture's box, in cells. A render hook is not told a cell's size in
-// pixels; these fit a common font size.
-const PICTURE_COLUMNS = 80
-const PICTURE_ROWS = 20
-const CELL_WIDTH_PX = 10
-const CELL_HEIGHT_PX = 20
+// A picture's box, in cells: as wide as the list's room and as tall as this
+// share of the window, which the pictures of one list divide among them so
+// that a reply's text stays in view above them, and never under the rows a
+// small window would leave one.
+const PICTURE_SHARE = 0.65
+const PICTURE_ROWS_MIN = 20
+const BOX_MAX = 255
+// A cell's size in pixels where it cannot be measured, a common font size.
+export type Cell = { width: number; height: number }
+export const CELL: Cell = { width: 10, height: 20 }
+// While a list starts folded, this many of its pictures are drawn all the same.
+const PICTURES_WHILE_FOLDED = 3
 // The terminal draws PNG only; anything else is converted once, to a copy no
-// larger than the biggest box a picture gets here.
-const CONVERT_MAX_PX = '1600x800>'
+// larger than a large window shows.
+const CONVERT_MAX_PX = '2560x1600>'
 
 // What a text outside its fenced blocks is cut into, in this order of
 // precedence: a markdown link or image, a URL, a code span, and a run of path
@@ -229,19 +235,66 @@ export const cleaned = (text: string) => {
     .join('\n')
 }
 
-// The largest box of cells with the picture's proportions that fits, no
-// larger than the picture's own size.
-export const fit = (width: number, height: number, columns: number) => {
-  const scale = Math.min(
-    1,
-    (Math.min(columns, PICTURE_COLUMNS) * CELL_WIDTH_PX) / width,
-    (PICTURE_ROWS * CELL_HEIGHT_PX) / height,
-  )
+// The largest box of whole cells that fits the list's columns and the
+// picture's part of the window's rows, no wider than the picture itself.
+// The API's notes say a picture is scaled to fill its box, so the rows
+// follow from the columns and the cell's true size, to the nearest row.
+export const fit = (width: number, height: number, columns: number, windowRows: number, cell: Cell = CELL, pictures = 1) => {
+  const most = Math.min(BOX_MAX, Math.max(PICTURE_ROWS_MIN, Math.floor((windowRows * PICTURE_SHARE) / Math.max(1, pictures))))
+  const scale = Math.min(1, (Math.min(columns, BOX_MAX) * cell.width) / width, (most * cell.height) / height)
+  const across = Math.max(1, Math.floor((width * scale) / cell.width))
 
-  return {
-    columns: Math.max(1, Math.round((width * scale) / CELL_WIDTH_PX)),
-    rows: Math.max(1, Math.round((height * scale) / CELL_HEIGHT_PX)),
+  return { columns: across, rows: Math.min(most, Math.max(1, Math.round((across * cell.width * height) / (width * cell.height)))) }
+}
+
+// A render hook is not told a cell's size in pixels, and a process the mod
+// starts has no terminal of its own. So a script walks up from itself to the
+// first process that has one, which is the session's, and asks that device
+// for the window's size in cells and in pixels.
+const MEASURE = `
+import fcntl, os, struct, subprocess, termios
+pid = os.getpid()
+for _ in range(12):
+    out = subprocess.run(['ps', '-o', 'ppid=', '-o', 'tty=', '-p', str(pid)], capture_output=True, text=True).stdout.split()
+    if len(out) < 2: break
+    if out[1] not in ('?', '??', '-'):
+        fd = os.open('/dev/' + out[1], os.O_RDONLY | os.O_NOCTTY)
+        rows, cols, x, y = struct.unpack('HHHH', fcntl.ioctl(fd, termios.TIOCGWINSZ, b'\\0' * 8))
+        if rows and cols and x and y: print(x / cols, y / rows)
+        break
+    pid = int(out[0])
+`
+// What the script printed as a cell, or undefined where it printed none or
+// a size no font has.
+export const cellFrom = (stdout: string | undefined): Cell | undefined => {
+  const [width = 0, height = 0] = (stdout ?? '').trim().split(/\s+/).map(Number)
+  const holds = (one: number) => one >= 2 && one <= 200
+
+  return holds(width) && holds(height) ? { width, height } : undefined
+}
+// The font's size moves seldom, so a measurement is made again only after a
+// minute. A drawing waits for the first one alone: a later one runs beside
+// the drawing, which takes the cell last measured. A measurement that fails
+// leaves that cell, or the common one where none was measured yet.
+const CELL_FRESH_MS = 60000
+let cellNow: Cell | undefined
+let cellAt = -Infinity
+let measuring: Promise<Cell> | undefined
+const cellOf = async ($: EngineInterface) => {
+  const now = await $.clock.now().catch(() => Date.now())
+  if (measuring === undefined && now - cellAt > CELL_FRESH_MS) {
+    cellAt = now
+    measuring = run($, ['python3', '-c', MEASURE])
+      .then(stdout => cellFrom(stdout) ?? cellNow ?? CELL, () => cellNow ?? CELL)
+      .then(cell => {
+        cellNow = cell
+        measuring = undefined
+
+        return cell
+      })
   }
+
+  return cellNow ?? measuring ?? CELL
 }
 
 type Found = { kind: 'file' | 'dir'; stamp: number }
@@ -598,7 +651,11 @@ export const register: Register = (on, options) => {
       void update($, ofRow, keys => (keys.includes(key) ? keys.filter(one => one !== key) : [...keys, key]))
     const hasHeader = entries.length > 1
     const isWhole = !hasHeader || isOpen(WHOLE, entries.length <= OPEN_UP_TO)
-    const shown = isWhole ? entries.slice(0, MAX_ROWS) : []
+    // A list that starts folded still shows its first pictures, since a
+    // picture is what a person opens a list for most often. A short list
+    // the person folded shows nothing.
+    const startsFolded = hasHeader && entries.length > OPEN_UP_TO
+    const shown = isWhole ? entries.slice(0, MAX_ROWS) : startsFolded && hasPictures ? entries.filter(one => one.isImage).slice(0, PICTURES_WHILE_FOLDED) : []
     const drawn = await Promise.all(shown.map(async one => (isOpen(one.path, one.isImage && hasPictures) ? preview($, one, home, hasPictures) : undefined)))
 
     // A button is drawn only where its press has something to start.
@@ -608,6 +665,8 @@ export const register: Register = (on, options) => {
     const { Box, Button, Code, Image, Text } = $.ui.resolve(e)
     // The room beside the rule: the list's indent, the rule and its gap.
     const columns = Math.max(1, (e.viewport?.columns ?? 80) - 4)
+    const pictures = drawn.filter(one => one?.kind === 'picture').length
+    const cell = pictures > 0 ? await cellOf($) : CELL
 
     return (
       <Box flexDirection="column" alignItems="flex-start" marginLeft={2}>
@@ -629,7 +688,7 @@ export const register: Register = (on, options) => {
             </Box>
           )
           if (made === undefined) return title
-          const box = made.kind === 'picture' ? fit(made.width, made.height, columns) : undefined
+          const box = made.kind === 'picture' ? fit(made.width, made.height, columns, e.viewport?.rows ?? 0, cell, pictures) : undefined
           // A dim rule down the left of an open preview, one cell per row.
           const height = box?.rows ?? (made.kind === 'lines' ? made.source : made.kind === 'listing' ? made.text : '').split('\n').length
 

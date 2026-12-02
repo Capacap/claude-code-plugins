@@ -21,8 +21,8 @@ claude plugin install pathview --marketplace Capacap/claude-code-plugins
 ## What you get
 
 - **Links.** Each path in a reply that exists on disk becomes a `file://` link. Paths inside a code block stay as they are.
-- **A list after the reply.** One row for each path, with a fold. A list of more than three paths starts folded to one line.
-- **Previews.** A text file unfolds to ten lines around the line the reply named. A folder unfolds to its first ten entries. A picture unfolds to the picture.
+- **A list after the reply.** One row for each path, with a fold. A list of more than three paths starts folded to one line, with its first three pictures shown under it.
+- **Previews.** A text file unfolds to ten lines around the line the reply named. A folder unfolds to its first ten entries. A picture unfolds to the picture, as wide as the window allows and never wider than the picture's own size. The pictures of one list share about two thirds of the window's height, with 20 rows each at least.
 - **`open`.** Opens the file in your editor at the line, a picture in your image viewer, and an HTML page or a PDF in your browser.
 - **`terminal`.** Starts a terminal in the folder that holds the file.
 
@@ -67,7 +67,7 @@ Where the program of a command is not installed, the plugin goes on as if the se
 
 - **Terminal sessions only.** The plugin draws in a session in a terminal, the terminal of an editor included. It draws nothing in the VS Code panel, the desktop app or the mobile app.
 - **Windows.** The plugin needs a Unix shell, so it draws nothing in a session on Windows itself. It works under WSL.
-- **Pictures.** A picture preview shows in kitty and Ghostty, outside tmux. Other terminals show the row and the `open` button without the picture. A picture that is not a PNG needs ImageMagick's `magick` for its preview.
+- **Pictures.** A picture preview shows in kitty and Ghostty, outside tmux. Other terminals show the row and the `open` button without the picture. A picture that is not a PNG needs ImageMagick's `magick` for its preview. The plugin measures the size of a character cell with `python3`. Without `python3` it assumes a cell of 10 by 20 pixels, and a picture can then look stretched.
 - **Over ssh.** The buttons start programs on the machine the session runs on. Over ssh they show only for a command you set yourself. VS Code's terminal on a remote host opens tabs, and has a button for a folder only where you set a terminal command.
 - **Paths with a space** are not found.
 
