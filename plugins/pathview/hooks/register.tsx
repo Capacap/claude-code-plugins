@@ -42,8 +42,9 @@ const CONVERT_MAX_PX = '2560x1600>'
 
 // What a text outside its fenced blocks is cut into, in this order of
 // precedence: a markdown link or image, a URL, a code span, and a run of path
-// characters. Only the last two can become links. A path holding a space is
-// not found. The fenced blocks are taken out before, by `fencedParts`.
+// characters. The last two can become links, and so can a `file://` URL. A
+// path holding a space is not found. The fenced blocks are taken out before,
+// by `fencedParts`.
 const PIECES = new RegExp(
   [
     /!?\[[^\]\n]*\]\([^)\n]*\)/,
@@ -68,6 +69,30 @@ export const pathOf = (piece: string) => {
   return path.includes('/') || /\.[A-Za-z]\w{0,7}$/.test(path) ? path : undefined
 }
 
+// A `file://` URL at the start of a piece: the URL without the punctuation
+// of the sentence around it, and the path it names. The session draws such
+// a URL as plain text, and a terminal that finds URLs in text by itself
+// loses one at the end of its first line, since the next line starts with
+// the reply's indent. As a link it is whole on every line.
+const FILE_URL = /^file:\/\/(?:localhost)?(?=\/)[^\s#?]*/i
+export const fileUrl = (piece: string) => {
+  const url = FILE_URL.exec(piece)?.[0].replace(/[.,;:!)\]'"*>]+$/, '')
+  if (url === undefined) return undefined
+  const raw = url.replace(/^file:\/\/(?:localhost)?/i, '')
+  try {
+    return { url, path: decodeURIComponent(raw) }
+  } catch {
+    return { url, path: raw }
+  }
+}
+// The path of a piece that is such a URL and nothing more, but for what a
+// sentence puts after it. A code span must hold the URL alone.
+const urlPathOf = (piece: string) => {
+  const found = fileUrl(innerOf(piece))
+
+  return found === undefined || (piece !== innerOf(piece) && found.url !== innerOf(piece)) ? undefined : found.path
+}
+
 const innerOf = (piece: string) => (piece.startsWith('`') && piece.endsWith('`') && piece.length > 2 ? piece.slice(1, -1) : piece)
 const lineAfter = (inner: string, path: string) => {
   const line = /^:(\d+)/.exec(inner.slice(path.length))?.[1]
@@ -83,9 +108,10 @@ export const mentions = (text: string) => {
   const found = new Map<string, Mention>()
   for (const piece of text.match(PIECES) ?? []) {
     const inner = innerOf(piece)
-    const typed = pathOf(inner)
+    const named = pathOf(inner)
+    const typed = named ?? urlPathOf(piece)
     if (typed === undefined || found.has(typed)) continue
-    const line = lineAfter(inner, typed)
+    const line = named === undefined ? undefined : lineAfter(inner, typed)
     found.set(typed, line === undefined ? { typed } : { typed, line })
   }
 
@@ -163,8 +189,17 @@ export const linked = (text: string, targets: Map<string, string>) =>
     const isSpan = piece !== innerOf(piece)
     const inner = innerOf(piece)
     const path = pathOf(inner)
-    const target = path === undefined ? undefined : targets.get(path)
-    if (path === undefined || target === undefined) return piece
+    if (path === undefined) {
+      // A file URL keeps its text and becomes a link to the same file.
+      const urlPath = urlPathOf(piece)
+      const to = urlPath === undefined ? undefined : targets.get(urlPath)
+      const url = fileUrl(inner)?.url
+      if (to === undefined || url === undefined) return piece
+
+      return isSpan ? `[${piece}](${to})` : `[${url}](${to})${piece.slice(url.length)}`
+    }
+    const target = targets.get(path)
+    if (target === undefined) return piece
     // The line number rides as the fragment, which kitty hands to the editor.
     const line = lineAfter(inner, path)
     const to = line === undefined ? target : `${target}#${line}`

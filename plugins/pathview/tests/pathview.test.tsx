@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { drawsPictures, opening, screenOf, terminalIn } from '../hooks/openers'
 import type { Facts, Settings } from '../hooks/openers'
-import { cellFrom, cleaned, endingIn, fencedParts, fit, fitted, linked, mentions, pathOf, pathsIn, prose, window } from '../hooks/register'
+import { cellFrom, cleaned, endingIn, fencedParts, fileUrl, fit, fitted, linked, mentions, pathOf, pathsIn, prose, window } from '../hooks/register'
 
 // A machine with kitty, as the mod's own probe of PATH is answered: the
 // programs among those it asks about that this machine has.
@@ -37,6 +37,21 @@ test('a known path becomes a link, a code span keeps its backticks, the full sto
   const targets = new Map([['deploy.sh', 'file:///work/deploy.sh']])
   expect(linked('Run `deploy.sh`, then read deploy.sh:7. Not other.sh.', targets)).toBe(
     'Run [`deploy.sh`](file:///work/deploy.sh), then read [deploy.sh:7](file:///work/deploy.sh#7). Not other.sh.',
+  )
+})
+
+test('a file URL is a mention of its path and becomes a link that keeps its text, alone in a code span or bare with the sentence around it left outside', () => {
+  expect(fileUrl('file:///work/a%20page.html).')).toEqual({ url: 'file:///work/a%20page.html', path: '/work/a page.html' })
+  expect(fileUrl('file://localhost/work/p.html#top')).toEqual({ url: 'file://localhost/work/p.html', path: '/work/p.html' })
+  expect(fileUrl('https://example.com/p.html')).toBe(undefined)
+  const text = 'Open file:///work/p.html. Or `file:///work/q.html`, not `open file:///work/r.html` and not https://example.com/s.html.'
+  expect(mentions(text)).toEqual([{ typed: '/work/p.html' }, { typed: '/work/q.html' }])
+  const targets = new Map([
+    ['/work/p.html', 'file:///work/p.html'],
+    ['/work/q.html', 'file:///work/q.html'],
+  ])
+  expect(linked(text, targets)).toBe(
+    'Open [file:///work/p.html](file:///work/p.html). Or [`file:///work/q.html`](file:///work/q.html), not `open file:///work/r.html` and not https://example.com/s.html.',
   )
 })
 

@@ -20,7 +20,7 @@ claude plugin install pathview --marketplace Capacap/claude-code-plugins
 
 ## What you get
 
-- **Links.** Each path in a reply that exists on disk becomes a `file://` link. Paths inside a code block stay as they are.
+- **Links.** Each path in a reply that exists on disk becomes a `file://` link. A `file://` URL of such a file becomes a link too, so it still opens when it breaks over two lines. Paths inside a code block stay as they are.
 - **A list after the reply.** One row for each path, with a fold. A path too long for the window is cut at its start, so the buttons stay on its row. A list of more than three paths starts folded to one line, with its first three pictures shown under it.
 - **Previews.** A text file unfolds to ten lines around the line the reply named. A folder unfolds to its first ten entries. A picture unfolds to the picture, as wide as the window allows and never wider than the picture's own size. The pictures of one list share about two thirds of the window's height, with 20 rows each at least.
 - **`open`.** Opens the file in your editor at the line, a picture in your image viewer, and an HTML page or a PDF in your browser.
