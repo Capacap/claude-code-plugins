@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { drawsPictures, opening, screenOf, terminalIn } from '../hooks/openers'
 import type { Facts, Settings } from '../hooks/openers'
-import { cellFrom, cleaned, endingIn, fencedParts, fit, linked, mentions, pathOf, pathsIn, prose, window } from '../hooks/register'
+import { cellFrom, cleaned, endingIn, fencedParts, fit, fitted, linked, mentions, pathOf, pathsIn, prose, window } from '../hooks/register'
 
 // A machine with kitty, as the mod's own probe of PATH is answered: the
 // programs among those it asks about that this machine has.
@@ -103,6 +103,12 @@ test('a box keeps the proportions, takes the width and a share of the window, an
   // No box is larger than the element takes.
   expect(fit(9000, 300, 400, 40)).toEqual({ columns: 255, rows: 4 })
   expect(fit(100, 100000, 100, 500)).toEqual({ columns: 1, rows: 255 })
+})
+
+test('a path longer than its row has room for is cut at its start, down to eight characters', () => {
+  expect(fitted('src/a.ts:12', 11)).toBe('src/a.ts:12')
+  expect(fitted('/srv/www/sub/', 10)).toBe('…/www/sub/')
+  expect(fitted('/srv/www/sub/', 0)).toBe('…ww/sub/')
 })
 
 test('a cell is read from what the measuring script printed, or not at all', () => {
@@ -361,6 +367,19 @@ test('a reply is shown with links in its text, and a folding list of its paths i
   await folder.press({ key: 'fold-0' })
   expect((await folder.findAll({ type: 'Text' })).map(one => one.text).at(-1)).toBe('sub/\nb.txt')
   await folder.unmount()
+
+  // In a window of 20 columns the path is cut so that the button stays on its row.
+  await store($, 'Look in /srv/www/sub.', 'block-narrow')
+  const narrow = await $.ui.mount({
+    plugin: 'pathview',
+    surface: 'terminal',
+    component: 'Placed',
+    requestId: 'm-block-narrow',
+    props: { id: 'm-block-narrow', plugin: 'pathview' },
+    viewport: { columns: 20, rows: 40 },
+  } as never)
+  expect(labels(await narrow.findAll({ type: 'Button' }))).toEqual(['▶ …/www/sub/', 'open'])
+  await narrow.unmount()
 
   // Another mod's row is left to it.
   const others = await $.ui.mount({

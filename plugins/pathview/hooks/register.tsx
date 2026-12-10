@@ -30,6 +30,10 @@ const BOX_MAX = 255
 // A cell's size in pixels where it cannot be measured, a common font size.
 export type Cell = { width: number; height: number }
 export const CELL: Cell = { width: 10, height: 20 }
+// A row of the list is the fold with the path, then the buttons, this far
+// apart. A path the row has no room for keeps at least this many characters.
+const GAP = 2
+const NAME_MIN = 8
 // While a list starts folded, this many of its pictures are drawn all the same.
 const PICTURES_WHILE_FOLDED = 3
 // The terminal draws PNG only; anything else is converted once, to a copy no
@@ -233,6 +237,15 @@ export const cleaned = (text: string) => {
       return line.length > LINE_CHARS ? `${Array.from(line).slice(0, LINE_CHARS).join('')}…` : line
     })
     .join('\n')
+}
+
+// A path as a row of the list names it, cut at its start to the room the
+// row has beside its buttons. A row wider than the window wraps, and the
+// terminal then draws no button on it.
+export const fitted = (name: string, room: number) => {
+  const most = Math.max(NAME_MIN, room)
+
+  return name.length > most ? `…${name.slice(1 - most)}` : name
 }
 
 // The largest box of whole cells that fits the list's columns and the
@@ -663,8 +676,10 @@ export const register: Register = (on, options) => {
     const terminals = shown.map(one => terminalIn(folderOf(one.path), settings, facts))
 
     const { Box, Button, Code, Image, Text } = $.ui.resolve(e)
-    // The room beside the rule: the list's indent, the rule and its gap.
-    const columns = Math.max(1, (e.viewport?.columns ?? 80) - 4)
+    // A row's room is the window without the list's indent, and a preview's
+    // is that without the rule and its gap.
+    const across = Math.max(1, (e.viewport?.columns ?? 80) - 2)
+    const columns = Math.max(1, across - 2)
     const pictures = drawn.filter(one => one?.kind === 'picture').length
     const cell = pictures > 0 ? await cellOf($) : CELL
 
@@ -675,14 +690,19 @@ export const register: Register = (on, options) => {
         )}
         {shown.map((one, i) => {
           const made = drawn[i]
-          const label = `${made === undefined ? '▶' : '▼'} ${one.typed}${one.line === undefined ? '' : `:${one.line}`}${one.kind === 'dir' && !one.typed.endsWith('/') ? '/' : ''}`
+          const hasOpen = opens[i] !== undefined
+          const hasTerminal = one.kind === 'file' && terminals[i] !== undefined
+          const beside = (hasOpen ? GAP + 'open'.length : 0) + (hasTerminal ? GAP + 'terminal'.length : 0)
+          const name = `${one.typed}${one.line === undefined ? '' : `:${one.line}`}${one.kind === 'dir' && !one.typed.endsWith('/') ? '/' : ''}`
+          // The fold's mark and its space take two cells of the row.
+          const label = `${made === undefined ? '▶' : '▼'} ${fitted(name, across - 2 - beside)}`
           const title = (
-            <Box flexDirection="row" columnGap={2}>
+            <Box flexDirection="row" columnGap={GAP}>
               <Button key={`fold-${i}`} label={label} plain dimColor onPress={toggle(one.path)} />
-              {opens[i] !== undefined && (
+              {hasOpen && (
                 <Button key={`open-${i}`} label="open" plain dimColor onPress={() => void launch($, opens[i], facts).catch(() => undefined)} />
               )}
-              {one.kind === 'file' && terminals[i] !== undefined && (
+              {hasTerminal && (
                 <Button key={`terminal-${i}`} label="terminal" plain dimColor onPress={() => void launch($, terminals[i], facts).catch(() => undefined)} />
               )}
             </Box>
